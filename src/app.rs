@@ -9,7 +9,7 @@ use crate::audio::Audio;
 use crate::config::{self, Config, HistoryEntry};
 use crate::covers::CoverCache;
 use crate::demo;
-use crate::model::{Album, Artist, ArtistInfo, Playlist, SearchResults, Song};
+use crate::model::{Album, Artist, ArtistInfo, Playlist, SearchResults, Song, StarKind, Starred};
 use crate::subsonic::{Client, Lyrics};
 use crate::theme::{noctalia_path, Noctalia, TextCase, Theme, ThemeKind};
 use crate::widgets::{self, Transport};
@@ -18,6 +18,7 @@ use crate::widgets::{self, Transport};
 pub enum View {
     Home,
     Year,
+    Favorites,
     Playlists,
     Albums,
     Artists,
@@ -46,6 +47,7 @@ enum Msg {
     Artists(Vec<Artist>),
     ArtistDetail(Box<(Artist, Vec<Album>, Vec<Song>)>),
     ArtistInfo(Box<ArtistInfo>),
+    Starred(Box<Starred>),
     Songs(Vec<Song>),
     Search(u64, Box<SearchResults>),
     Lyrics(String, Option<Lyrics>),
@@ -82,6 +84,11 @@ pub struct App {
     pub loading_album: bool,
     pub playlist_detail: Option<(String, Vec<Song>)>,
     pub loading_playlist: bool,
+    pub star: Option<Starred>,
+    star_songs: HashSet<String>,
+    star_albums: HashSet<String>,
+    star_artists: HashSet<String>,
+    pub loading_star: bool,
     pub artist_detail: Option<(Artist, Vec<Album>, Vec<Song>)>,
     pub artist_info: Option<ArtistInfo>,
     pub show_bio: bool,
@@ -161,6 +168,11 @@ impl App {
             loading_album: false,
             playlist_detail: None,
             loading_playlist: false,
+            star: None,
+            star_songs: HashSet::new(),
+            star_albums: HashSet::new(),
+            star_artists: HashSet::new(),
+            loading_star: false,
             artist_detail: None,
             artist_info: None,
             show_bio: false,
@@ -372,6 +384,10 @@ impl App {
         self.artist_detail = None;
         self.artist_info = None;
         self.show_bio = false;
+        self.star = None;
+        self.star_songs.clear();
+        self.star_albums.clear();
+        self.star_artists.clear();
         self.random_songs.clear();
         self.search_results = None;
         self.home_loaded = false;
@@ -402,6 +418,11 @@ impl App {
                     self.load_albums(AlbumsKind::Recent, false);
                 }
             }
+            View::Favorites => {
+                if self.star.is_none() {
+                    self.load_star();
+                }
+            }
             View::Year | View::Search | View::Settings => {}
             View::Album(id) => self.load_album(&id),
             View::Artist(id) => self.load_artist(&id),
@@ -419,6 +440,9 @@ impl App {
         }
         if self.playlists.is_none() {
             self.load_playlists_data();
+        }
+        if self.star.is_none() {
+            self.load_star();
         }
         if self.random_songs.is_empty() {
             self.load_random_songs();
@@ -472,6 +496,10 @@ impl App {
         self.artist_detail = None;
         self.artist_info = None;
         self.show_bio = false;
+        self.star = None;
+        self.star_songs.clear();
+        self.star_albums.clear();
+        self.star_artists.clear();
         self.playlist_detail = None;
         self.search_results = None;
         self.random_songs.clear();
@@ -678,6 +706,94 @@ impl App {
         });
     }
 
+    pub fn is_starred(&self, id: &str, kind: StarKind) -> bool {
+        match kind {
+            StarKind::Song => self.star_songs.contains(id),
+            StarKind::Album => self.star_albums.contains(id),
+            StarKind::Artist => self.star_artists.contains(id),
+        }
+    }
+
+    /// Flip the star at once on screen, then tell the server.
+    pub fn toggle_star(&mut self, id: &str, kind: StarKind) {
+        if self.is_demo() {
+            self.set_toast("stars need a server");
+            return;
+        }
+        let want = !self.is_starred(id, kind);
+        match kind {
+            StarKind::Song => {
+                if want {
+                    self.star_songs.insert(id.to_string());
+                } else {
+                    self.star_songs.remove(id);
+                }
+            }
+            StarKind::Album => {
+                if want {
+                    self.star_albums.insert(id.to_string());
+                } else {
+                    self.star_albums.remove(id);
+                }
+            }
+            StarKind::Artist => {
+                if want {
+                    self.star_artists.insert(id.to_string());
+                } else {
+                    self.star_artists.remove(id);
+                }
+            }
+        }
+        if !want {
+            if let Some(list) = &mut self.star {
+                match kind {
+                    StarKind::Song => list.songs.retain(|s| s.id != id),
+                    StarKind::Album => list.albums.retain(|a| a.id != id),
+                    StarKind::Artist => list.artists.retain(|a| a.id != id),
+                }
+            }
+        }
+        self.set_toast(if want { "starred" } else { "removed the star" });
+        let Some(client) = self.client.clone() else { return };
+        let tx = self.tx.clone();
+        let id = id.to_string();
+        std::thread::spawn(move || {
+            if client.star(&id, want).is_err() {
+                return;
+            }
+            if let Ok((songs, albums, artists)) = client.starred() {
+                let _ = tx.send(Msg::Starred(Box::new(Starred {
+                    songs,
+                    albums,
+                    artists,
+                })));
+            }
+        });
+    }
+
+    pub fn load_star(&mut self) {
+        self.loading_star = true;
+        if self.is_demo() {
+            self.star = Some(Starred::default());
+            self.loading_star = false;
+            return;
+        }
+        let Some(client) = self.client.clone() else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || match client.starred() {
+            Ok((songs, albums, artists)) => {
+                let _ = tx.send(Msg::Starred(Box::new(Starred {
+                    songs,
+                    albums,
+                    artists,
+                })));
+            }
+            Err(err) => {
+                let _ = tx.send(Msg::Fail(err));
+            }
+        });
+    }
+
     pub fn load_artist(&mut self, id: &str) {
         self.artist_detail = None;
         self.artist_info = None;
@@ -851,6 +967,15 @@ impl App {
                     self.prefetch_covers(list.iter().map(|a| a.cover_id.clone()), 320);
                     self.loading_artists = false;
                     self.artists = Some(list);
+                }
+                Msg::Starred(list) => {
+                    self.star_songs = list.songs.iter().map(|s| s.id.clone()).collect();
+                    self.star_albums = list.albums.iter().map(|a| a.id.clone()).collect();
+                    self.star_artists = list.artists.iter().map(|a| a.id.clone()).collect();
+                    self.prefetch_covers(list.songs.iter().map(|s| s.cover_id.clone()), 96);
+                    self.prefetch_covers(list.albums.iter().map(|a| a.cover_id.clone()), 320);
+                    self.loading_star = false;
+                    self.star = Some(*list);
                 }
                 Msg::ArtistInfo(info) => {
                     self.prefetch_covers(info.similar.iter().map(|a| a.cover_id.clone()), 320);
@@ -1157,6 +1282,7 @@ impl App {
         match &self.view {
             View::Home => "~/home".to_string(),
             View::Year => "~/your-year".to_string(),
+            View::Favorites => "~/favorites".to_string(),
             View::Playlists => "~/playlists".to_string(),
             View::Albums => "~/albums".to_string(),
             View::Artists => "~/artists".to_string(),
@@ -1194,9 +1320,10 @@ impl App {
                     );
                 }
                 ui.add_space(8.0);
-                let items: [(&str, View); 4] = [
+                let items: [(&str, View); 5] = [
                     ("home", View::Home),
                     ("your year", View::Year),
+                    ("favorites", View::Favorites),
                     ("recents", View::Recents),
                     ("search", View::Search),
                 ];

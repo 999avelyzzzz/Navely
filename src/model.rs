@@ -108,6 +108,20 @@ impl Artist {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StarKind {
+    Song,
+    Album,
+    Artist,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Starred {
+    pub songs: Vec<Song>,
+    pub albums: Vec<Album>,
+    pub artists: Vec<Artist>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ArtistInfo {
     pub biography: String,

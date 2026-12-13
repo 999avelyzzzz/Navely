@@ -220,6 +220,30 @@ impl Client {
             .collect())
     }
 
+    /// Everything the user starred, with the server as the source of truth.
+    pub fn starred(&self) -> Result<(Vec<Song>, Vec<Album>, Vec<Artist>), String> {
+        let node = self.get("getStarred2", &[])?;
+        let songs = list(&node, "/starred2/song")
+            .iter()
+            .map(Song::from_json)
+            .collect();
+        let albums = list(&node, "/starred2/album")
+            .iter()
+            .map(Album::from_json)
+            .collect();
+        let artists = list(&node, "/starred2/artist")
+            .iter()
+            .map(Artist::from_json)
+            .collect();
+        Ok((songs, albums, artists))
+    }
+
+    pub fn star(&self, id: &str, value: bool) -> Result<(), String> {
+        let endpoint = if value { "star" } else { "unstar" };
+        self.get(endpoint, &[("id", id.to_string())])?;
+        Ok(())
+    }
+
     pub fn random_songs(&self, size: u32) -> Result<Vec<Song>, String> {
         let node = self.get("getRandomSongs", &[("size", size.to_string())])?;
         Ok(list(&node, "/randomSongs/song")

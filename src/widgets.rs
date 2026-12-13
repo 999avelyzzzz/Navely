@@ -408,6 +408,54 @@ pub fn segments(ui: &mut Ui, theme: &Theme, labels: &[&str], selected: usize) ->
     picked
 }
 
+fn star_points(center: egui::Pos2, radius: f32) -> Vec<egui::Pos2> {
+    (0..10)
+        .map(|index| {
+            let angle = -std::f32::consts::FRAC_PI_2
+                + index as f32 * std::f32::consts::PI / 5.0;
+            let length = if index % 2 == 0 { radius } else { radius * 0.45 };
+            egui::pos2(
+                center.x + angle.cos() * length,
+                center.y + angle.sin() * length,
+            )
+        })
+        .collect()
+}
+
+/// A star that shows a star or an empty outline. Click it to toggle.
+pub struct Star {
+    pub filled: bool,
+    pub theme: Theme,
+}
+
+impl egui::Widget for Star {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let points = star_points(rect.center(), 7.5);
+        if self.filled {
+            ui.painter()
+                .add(egui::Shape::convex_polygon(points, self.theme.accent, Stroke::NONE));
+        } else {
+            let color = if response.hovered() {
+                self.theme.text
+            } else {
+                self.theme.dim
+            };
+            ui.painter()
+                .add(egui::Shape::closed_line(points, Stroke::new(1.2_f32, color)));
+        }
+        response
+    }
+}
+
+pub fn star_button(ui: &mut Ui, theme: &Theme, filled: bool) -> Response {
+    ui.add(Star {
+        filled,
+        theme: theme.clone(),
+    })
+}
+
 pub fn accent_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
     if theme.is_tui() {
         return tui_button(ui, theme, label, true);

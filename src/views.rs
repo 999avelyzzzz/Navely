@@ -4,6 +4,7 @@ use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::app::{dur_fmt, long_dur, AlbumsKind, App, View};
 use crate::config::{self, Config, HistoryEntry};
+use crate::model::StarKind;
 use crate::theme::{mix, TextCase, Theme, ThemeKind, ACCENTS};
 use crate::widgets::{self, Card};
 
@@ -31,6 +32,7 @@ impl App {
         match self.view.clone() {
             View::Home => self.view_home(ui),
             View::Year => self.view_year(ui),
+            View::Favorites => self.view_favorites(ui),
             View::Playlists => self.view_playlists(ui),
             View::Albums => self.view_albums(ui),
             View::Artists => self.view_artists(ui),
@@ -211,20 +213,34 @@ impl App {
                 song.artist.clone()
             };
             painter.text(
-                rect.right_center() - Vec2::new(58.0, 0.0),
+                rect.right_center() - Vec2::new(84.0, 0.0),
                 Align2::RIGHT_CENTER,
                 sub,
                 theme.f(10.5),
                 faint,
             );
             painter.text(
-                rect.right_center() - Vec2::new(8.0, 0.0),
+                rect.right_center() - Vec2::new(40.0, 0.0),
                 Align2::RIGHT_CENTER,
                 dur_fmt(song.duration as f32),
                 theme.f(10.5),
                 faint,
             );
-            if response.clicked() {
+            let star_rect = Rect::from_center_size(
+                rect.right_center() - Vec2::new(16.0, 0.0),
+                Vec2::splat(22.0),
+            );
+            let filled = self.is_starred(&song.id, StarKind::Song);
+            let star = ui.put(
+                star_rect,
+                widgets::Star {
+                    filled,
+                    theme: theme.clone(),
+                },
+            );
+            if star.clicked() {
+                self.toggle_star(&song.id, StarKind::Song);
+            } else if response.clicked() {
                 self.play_queue(songs.to_vec(), index);
             }
             if response.secondary_clicked() {
@@ -558,7 +574,19 @@ impl App {
             return;
         };
         let cover = songs.first().map(|s| s.cover_id.clone()).unwrap_or_default();
-        self.detail_header(ui, &name, &format!("{} tracks · {}", songs.len(), long_dur((songs.iter().map(|s| s.duration as u64).sum::<u64>()) / 60)), &cover, &id, &songs);
+        self.detail_header(
+            ui,
+            &name,
+            &format!(
+                "{} tracks · {}",
+                songs.len(),
+                long_dur((songs.iter().map(|s| s.duration as u64).sum::<u64>()) / 60)
+            ),
+            &cover,
+            &id,
+            &songs,
+            None,
+        );
         self.songs_table(ui, &songs, true);
         self.playlist_detail = Some((name, songs));
     }
@@ -630,12 +658,22 @@ impl App {
             &album.cover_id,
             id,
             &songs,
+            Some(StarKind::Album),
         );
         self.songs_table(ui, &songs, false);
         self.album_detail = Some((album, songs));
     }
 
-    fn detail_header(&mut self, ui: &mut Ui, title: &str, sub: &str, cover: &str, seed: &str, songs: &[crate::model::Song]) {
+    fn detail_header(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        sub: &str,
+        cover: &str,
+        seed: &str,
+        songs: &[crate::model::Song],
+        star: Option<StarKind>,
+    ) {
         let theme = self.theme.clone();
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
@@ -669,6 +707,13 @@ impl App {
                         let step = (config::now_ts() as usize) % list.len().max(1);
                         list.rotate_left(step);
                         self.play_queue(list, 0);
+                    }
+                    if let Some(kind) = star {
+                        ui.add_space(8.0);
+                        let filled = self.is_starred(seed, kind);
+                        if widgets::star_button(ui, &theme, filled).clicked() {
+                            self.toggle_star(seed, kind);
+                        }
                     }
                 });
             });
@@ -839,6 +884,11 @@ impl App {
                             }
                             self.set_toast("top tracks added to the queue");
                         }
+                        ui.add_space(8.0);
+                        let filled = self.is_starred(&artist.id, StarKind::Artist);
+                        if widgets::star_button(ui, &theme, filled).clicked() {
+                            self.toggle_star(&artist.id, StarKind::Artist);
+                        }
                     });
                 });
             });
@@ -932,6 +982,52 @@ impl App {
         }
 
         self.artist_detail = Some((artist, albums, songs));
+    }
+
+    // ---------------- favorites ----------------
+
+    fn view_favorites(&mut self, ui: &mut Ui) {
+        self.page_title(ui, "favorites", "the stars you put on tracks, albums and artists");
+        let Some(starred) = self.star.clone() else {
+            self.loading_or_empty(ui, self.loading_star, "nothing starred yet");
+            return;
+        };
+        if starred.songs.is_empty() && starred.albums.is_empty() && starred.artists.is_empty() {
+            self.empty_state(
+                ui,
+                "nothing starred yet",
+                "press the star on a track, an album or an artist and it lands here",
+            );
+            return;
+        }
+        if !starred.albums.is_empty() {
+            self.row_header(ui, "albums", None);
+            let items: Vec<(Card, Click)> = starred
+                .albums
+                .iter()
+                .map(|a| (Card::album(a), Click::Album(a.id.clone())))
+                .collect();
+            if let Some(click) = self.grid(ui, items) {
+                self.apply_click(click);
+            }
+            ui.add_space(16.0);
+        }
+        if !starred.artists.is_empty() {
+            self.row_header(ui, "artists", None);
+            let items: Vec<(Card, Click)> = starred
+                .artists
+                .iter()
+                .map(|a| (Card::artist(a), Click::Artist(a.id.clone())))
+                .collect();
+            if let Some(click) = self.grid(ui, items) {
+                self.apply_click(click);
+            }
+            ui.add_space(16.0);
+        }
+        if !starred.songs.is_empty() {
+            self.row_header(ui, "songs", None);
+            self.songs_table(ui, &starred.songs, true);
+        }
     }
 
     // ---------------- recents ----------------
