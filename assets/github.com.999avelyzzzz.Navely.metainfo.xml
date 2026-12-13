@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>github.com.999avelyzzzz.Navely</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Navely</name>
+  <summary>Play your Navidrome library</summary>
+  <description>
+    <p>
+      Navely is a desktop client for Navidrome and other Subsonic servers.
+      It plays your library with mpv, shows synced lyrics, caches cover art
+      and offers a terminal look, a clean look and a look that follows your
+      desktop theme.
+    </p>
+  </description>
+  <launchable type="desktop-id">navely.desktop</launchable>
+  <provides>
+    <id>navely.desktop</id>
+  </provides>
+  <url type="homepage">https://github.com/999avelyzzzz/Navely</url>
+  <developer id="github.com.999avelyzzzz">
+    <name>999avelyzzzz</name>
+  </developer>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-13"/>
+  </releases>
+</component>

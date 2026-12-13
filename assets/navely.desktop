@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Navely
+GenericName=Music Player
+Comment=Play your Navidrome library
+Exec=navely
+Icon=navely
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=music;player;streaming;navidrome;subsonic;
+StartupNotify=true
+StartupWMClass=navely

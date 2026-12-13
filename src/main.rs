@@ -99,13 +99,13 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([940.0, 620.0])
             .with_app_id("navely")
-            .with_title("Navly"),
+            .with_title("Navely"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
 
     eframe::run_native(
-        "Navly",
+        "Navely",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )

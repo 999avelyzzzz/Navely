@@ -21,6 +21,15 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ../Cargo.lock;
 
   nativeBuildInputs = [ pkg-config makeWrapper ];
+
+  postInstall = ''
+    install -Dm644 assets/navely.desktop $out/share/applications/navely.desktop
+    install -Dm644 assets/github.com.999avelyzzzz.Navely.metainfo.xml \
+      $out/share/metainfo/github.com.999avelyzzzz.Navely.metainfo.xml
+    install -Dm644 assets/navely.svg $out/share/icons/hicolor/scalable/apps/navely.svg
+    install -Dm644 assets/navely-256.png $out/share/icons/hicolor/256x256/apps/navely.png
+    install -Dm644 assets/navely-256.png $out/share/pixmaps/navely.png
+  '';
   buildInputs = [
     alsa-lib
     wayland
