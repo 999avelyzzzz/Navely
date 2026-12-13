@@ -149,6 +149,8 @@ struct DiskFile {
 }
 
 pub struct CoverCache {
+    /// Server the cached art belongs to, so two servers never share pictures.
+    namespace: String,
     textures: HashMap<String, TextureHandle>,
     /// Textures removed last frame. They are dropped one frame later, so the
     /// GPU never destroys a texture that a submitted frame still uses.
@@ -176,6 +178,7 @@ impl CoverCache {
         }
 
         let mut cache = CoverCache {
+            namespace: String::new(),
             textures: HashMap::new(),
             pending_free: Vec::new(),
             last_used: HashMap::new(),
@@ -218,6 +221,24 @@ impl CoverCache {
                 time,
             });
         }
+    }
+
+    /// Point the cache at one server. Art of the old server is dropped.
+    pub fn set_namespace(&mut self, namespace: &str) {
+        if self.namespace == namespace {
+            return;
+        }
+        self.namespace = namespace.to_string();
+        self.pending_free
+            .extend(self.textures.drain().map(|(_, texture)| texture));
+        self.last_used.clear();
+        self.texture_bytes = 0;
+        self.inflight.clear();
+        self.failed.clear();
+    }
+
+    fn key_of(&self, id: &str, px: u32) -> String {
+        format!("{}:{px}:{id}", self.namespace)
     }
 
     pub fn set_limit(&mut self, limit_mb: u32) {
@@ -269,7 +290,7 @@ impl CoverCache {
         if id.is_empty() {
             return;
         }
-        let key = format!("{px}:{id}");
+        let key = self.key_of(id, px);
         if self.textures.contains_key(&key) {
             return;
         }
@@ -297,7 +318,7 @@ impl CoverCache {
         if id.is_empty() {
             return None;
         }
-        let key = format!("{px}:{id}");
+        let key = self.key_of(id, px);
         if let Some(texture) = self.textures.get(&key) {
             let texture = texture.clone();
             self.use_clock += 1;

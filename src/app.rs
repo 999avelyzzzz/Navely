@@ -199,6 +199,7 @@ impl App {
             app.cfg.username.clone(),
             app.cfg.password.clone(),
         );
+        app.covers.set_namespace(&app.cfg.server_url);
         app.audio.set_volume(app.cfg.volume);
         app.watch_noctalia(&cc.egui_ctx, true);
         app.apply_style(&cc.egui_ctx);
@@ -421,13 +422,99 @@ impl App {
         self.load_random_songs();
     }
 
-    pub fn rebuild_client(&mut self) {
+    /// Copy the live server fields into the active session.
+    pub fn save_sessions(&mut self) {
+        let active = self.cfg.active_session;
+        if let Some(session) = self.cfg.sessions.get_mut(active) {
+            session.url = self.cfg.server_url.clone();
+            session.username = self.cfg.username.clone();
+            session.password = self.cfg.password.clone();
+            if session.name.trim().is_empty() {
+                let host = config::host_of(&session.url);
+                session.name = if host.is_empty() {
+                    "session".to_string()
+                } else {
+                    host
+                };
+            }
+        }
+    }
+
+    /// Load the live fields from the active session and start clean.
+    pub fn load_active_session(&mut self) {
+        if let Some(session) = self.cfg.sessions.get(self.cfg.active_session) {
+            self.cfg.server_url = session.url.clone();
+            self.cfg.username = session.username.clone();
+            self.cfg.password = session.password.clone();
+        }
         self.client = App::make_client(&self.cfg);
         self.client_key = (
             self.cfg.server_url.clone(),
             self.cfg.username.clone(),
             self.cfg.password.clone(),
         );
+        self.covers.set_namespace(&self.cfg.server_url);
+        self.albums.clear();
+        self.album_offsets.clear();
+        self.loading_albums.clear();
+        self.playlists = None;
+        self.loading_playlists = false;
+        self.artists = None;
+        self.loading_artists = false;
+        self.album_detail = None;
+        self.artist_detail = None;
+        self.playlist_detail = None;
+        self.search_results = None;
+        self.random_songs.clear();
+        self.home_loaded = false;
+        self.queue.clear();
+        self.qidx = 0;
+        self.now = None;
+        self.playing = false;
+        self.pos = 0.0;
+        self.dur = 0.0;
+        self.demo_start = None;
+        self.lyrics = None;
+        self.lyrics_cache.clear();
+        self.audio.stop();
+        // Stay in the settings while the user sets a session up.
+        if matches!(self.view, View::Album(_) | View::Artist(_) | View::Playlist(_)) {
+            self.view = View::Home;
+        }
+        self.load_home();
+    }
+
+    pub fn switch_session(&mut self, index: usize) {
+        if index >= self.cfg.sessions.len() || index == self.cfg.active_session {
+            return;
+        }
+        self.save_sessions();
+        self.cfg.active_session = index;
+        self.load_active_session();
+        let name = self.cfg.sessions[index].name.clone();
+        self.set_toast(format!("session: {name}"));
+    }
+
+    pub fn add_session(&mut self) {
+        self.save_sessions();
+        self.cfg.sessions.push(config::Session::default());
+        self.cfg.active_session = self.cfg.sessions.len() - 1;
+        self.load_active_session();
+        self.set_toast("new session · type the address");
+    }
+
+    pub fn delete_session(&mut self) {
+        if self.cfg.sessions.len() <= 1 {
+            return;
+        }
+        let active = self.cfg.active_session.min(self.cfg.sessions.len() - 1);
+        self.cfg.sessions.remove(active);
+        if self.cfg.active_session >= self.cfg.sessions.len() {
+            self.cfg.active_session = self.cfg.sessions.len() - 1;
+        }
+        self.load_active_session();
+        self.save_sessions();
+        self.set_toast("session deleted");
     }
 
     pub fn drop_cover_cache(&mut self) {
@@ -763,7 +850,12 @@ impl App {
                 }
 
                 Msg::Fail(message) => {
-                    let short: String = message.chars().take(160).collect();
+                    // Requests carry the auth token in the query. Keep it off screen.
+                    let short = match message.find('?') {
+                        Some(index) => format!("{} (server did not answer)", &message[..index]),
+                        None => message,
+                    };
+                    let short: String = short.chars().take(160).collect();
                     self.loading_albums.clear();
                     self.loading_playlists = false;
                     self.loading_artists = false;
@@ -950,6 +1042,7 @@ impl App {
         }
         if let Some(since) = self.dirty_since {
             if since.elapsed() > Duration::from_millis(500) {
+                self.save_sessions();
                 config::save(&self.cfg);
                 self.saved_cfg = self.cfg.clone();
                 self.dirty_since = None;

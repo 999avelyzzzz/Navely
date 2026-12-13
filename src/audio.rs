@@ -174,6 +174,14 @@ impl Audio {
         Ok(())
     }
 
+    /// Stop the current stream and forget its position.
+    pub fn stop(&mut self) {
+        self.ended = false;
+        self.time_pos = 0.0;
+        self.duration = 0.0;
+        self.send(json!({"command": ["stop"]}));
+    }
+
     pub fn pause(&mut self) {
         self.send(json!({"command": ["set", "pause", "yes"]}));
     }

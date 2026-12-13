@@ -891,6 +891,8 @@ impl App {
     fn view_settings(&mut self, ui: &mut Ui) {
         let theme = self.theme.clone();
         self.page_title(ui, "settings", "everything is editable and saved on change");
+        self.settings_sessions(ui, &theme);
+        ui.add_space(10.0);
         self.settings_server(ui, &theme);
         ui.add_space(10.0);
 
@@ -915,8 +917,90 @@ impl App {
         }
     }
 
+    fn settings_sessions(&mut self, ui: &mut Ui, theme: &Theme) {
+        let active = self.cfg.active_session;
+        let sessions = self.cfg.sessions.clone();
+        let mut switching = None;
+        let mut adding = false;
+        let mut removing = false;
+        widgets::section_frame(ui, theme, "sessions", |ui| {
+            ui.set_min_width(ui.available_width() - 4.0);
+            for (index, session) in sessions.iter().enumerate() {
+                let is_active = index == active;
+                let name = if session.name.trim().is_empty() {
+                    "session".to_string()
+                } else {
+                    session.name.clone()
+                };
+                let host = crate::config::host_of(&session.url);
+                let text = if host.is_empty() || name == host {
+                    name
+                } else {
+                    format!("{name} · {host}")
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(if is_active {
+                            format!("> {text}")
+                        } else {
+                            format!("  {text}")
+                        })
+                        .font(theme.f(12.0))
+                        .color(if is_active { theme.accent } else { theme.text }),
+                    );
+                    if is_active {
+                        ui.label(
+                            RichText::new(theme.name("active"))
+                                .font(theme.f(10.0))
+                                .color(theme.dim),
+                        );
+                    } else if widgets::ghost_button(ui, theme, "use").clicked() {
+                        switching = Some(index);
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::ghost_button(ui, theme, "new session").clicked() {
+                    adding = true;
+                }
+                if sessions.len() > 1
+                    && widgets::ghost_button(ui, theme, "delete this session").clicked()
+                {
+                    removing = true;
+                }
+                ui.label(
+                    RichText::new(theme.name(&format!("{} saved", sessions.len())))
+                        .font(theme.f(10.0))
+                        .color(theme.dim),
+                );
+            });
+        });
+        if let Some(index) = switching {
+            self.switch_session(index);
+        }
+        if adding {
+            self.add_session();
+        }
+        if removing {
+            self.delete_session();
+        }
+    }
+
     fn settings_server(&mut self, ui: &mut Ui, theme: &Theme) {
         widgets::section_frame(ui, theme, "server", |ui| {
+            let active = self.cfg.active_session;
+            let mut name = self
+                .cfg
+                .sessions
+                .get(active)
+                .map(|session| session.name.clone())
+                .unwrap_or_default();
+            if widgets::field(ui, theme, "name", "home server", &mut name, false) {
+                if let Some(session) = self.cfg.sessions.get_mut(active) {
+                    session.name = name;
+                }
+            }
             widgets::field(ui, theme, "address", "https://music.example.com", &mut self.cfg.server_url, false);
             widgets::field(ui, theme, "username", "nav", &mut self.cfg.username, false);
             widgets::field(ui, theme, "password", "••••••", &mut self.cfg.password, true);
@@ -928,9 +1012,9 @@ impl App {
                     self.test_connection();
                 }
                 if widgets::ghost_button(ui, theme, "apply now").clicked() {
+                    self.save_sessions();
                     crate::config::save(&self.cfg);
-                    self.rebuild_client();
-                    self.refresh();
+                    self.load_active_session();
                     self.set_toast("settings saved");
                 }
             });
@@ -1085,7 +1169,9 @@ impl App {
                 }
                 if widgets::ghost_button(ui, theme, "reset settings").clicked() {
                     self.cfg = Config::default();
+                    self.cfg.normalise_sessions();
                     config::save(&self.cfg);
+                    self.load_active_session();
                     self.set_toast("settings reset");
                 }
             });

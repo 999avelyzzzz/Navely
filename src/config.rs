@@ -9,12 +9,44 @@ fn config_dir() -> PathBuf {
         .join("navely")
 }
 
+/// One Navidrome server. The live fields in `Config` always hold the active one.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub name: String,
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session {
+            name: String::new(),
+            url: String::new(),
+            username: String::new(),
+            password: String::new(),
+        }
+    }
+}
+
+/// The host part of a server address, for display.
+pub fn host_of(url: &str) -> String {
+    url.trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string()
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub server_url: String,
     pub username: String,
     pub password: String,
+    pub sessions: Vec<Session>,
+    pub active_session: usize,
 
     pub theme: ThemeKind,
     pub accent: [u8; 3],
@@ -41,6 +73,8 @@ impl Default for Config {
             server_url: String::new(),
             username: String::new(),
             password: String::new(),
+            sessions: Vec::new(),
+            active_session: 0,
             theme: ThemeKind::Tui,
             accent: [182, 108, 126],
             bg_tone: 0,
@@ -62,6 +96,31 @@ impl Default for Config {
 }
 
 impl Config {
+    /// At least one session exists, and it holds the live server fields.
+    pub fn normalise_sessions(&mut self) {
+        if self.sessions.is_empty() {
+            self.sessions.push(Session::default());
+            self.active_session = 0;
+        }
+        if self.active_session >= self.sessions.len() {
+            self.active_session = 0;
+        }
+        let active = self.active_session;
+        if !self.server_url.trim().is_empty() {
+            self.sessions[active].url = self.server_url.clone();
+            self.sessions[active].username = self.username.clone();
+            self.sessions[active].password = self.password.clone();
+        }
+        if self.sessions[active].name.trim().is_empty() {
+            let host = host_of(&self.sessions[active].url);
+            self.sessions[active].name = if host.is_empty() {
+                "session".to_string()
+            } else {
+                host
+            };
+        }
+    }
+
     pub fn theme_style(&self) -> Theme {
         Theme::build(
             self.theme,
@@ -79,10 +138,21 @@ impl Config {
 
 pub fn load() -> Config {
     let path = config_dir().join("config.toml");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default()
+    let text = std::fs::read_to_string(path).ok();
+    let mut config: Config = text
+        .as_deref()
+        .and_then(|text| toml::from_str(text).ok())
+        .unwrap_or_default();
+    let had_sessions = text
+        .as_deref()
+        .map(|text| text.contains("[[sessions]]"))
+        .unwrap_or(false);
+    config.normalise_sessions();
+    // Write the migrated file once, so the old server becomes a saved session.
+    if !had_sessions {
+        save(&config);
+    }
+    config
 }
 
 pub fn save(config: &Config) {
