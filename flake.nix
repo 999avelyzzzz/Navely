@@ -21,6 +21,11 @@
         navely = final.callPackage ./nix/package.nix { };
       };
 
+      homeManagerModules = {
+        default = import ./nix/home-manager.nix;
+        navely = import ./nix/home-manager.nix;
+      };
+
       apps = forAllSystems (pkgs: {
         default = {
           type = "app";
