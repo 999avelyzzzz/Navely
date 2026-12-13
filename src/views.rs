@@ -1161,6 +1161,14 @@ impl App {
                     .font(theme.f(10.0))
                     .color(theme.dim),
             );
+            ui.label(
+                RichText::new(theme.name(&format!(
+                    "settings: {}",
+                    config::settings_file().display()
+                )))
+                .font(theme.f(10.0))
+                .color(theme.dim),
+            );
             ui.add_space(6.0);
             let mut cache_mb = self.cfg.cache_limit_mb as f32;
             if widgets::slider_row(ui, theme, "cache limit", &mut cache_mb, 16.0..=512.0, " MB") {

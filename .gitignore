@@ -9,3 +9,4 @@ result-*
 
 # play history written by the app
 stats.json
+settings.json

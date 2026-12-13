@@ -138,32 +138,47 @@ impl Config {
     }
 }
 
+/// Every setting lives in this file.
+pub fn settings_file() -> PathBuf {
+    expand_path("~/Navely/settings.json")
+}
+
+/// Older versions kept a toml file next to the config.
+fn legacy_file() -> PathBuf {
+    config_dir().join("config.toml")
+}
+
 pub fn load() -> Config {
-    let path = config_dir().join("config.toml");
-    let text = std::fs::read_to_string(path).ok();
-    let mut config: Config = text
+    let path = settings_file();
+    let text = std::fs::read_to_string(&path).ok();
+    let mut config: Config = match text
         .as_deref()
-        .and_then(|text| toml::from_str(text).ok())
-        .unwrap_or_default();
-    let had_sessions = text
-        .as_deref()
-        .map(|text| text.contains("[[sessions]]"))
-        .unwrap_or(false);
+        .and_then(|text| serde_json::from_str(text).ok())
+    {
+        Some(config) => config,
+        None => std::fs::read_to_string(legacy_file())
+            .ok()
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default(),
+    };
+    let migrated = text.is_none();
     config.normalise_sessions();
-    // Write the migrated file once, so the old server becomes a saved session.
-    if !had_sessions {
+    // Write the json file once, so the old toml becomes the new file.
+    if migrated {
         save(&config);
     }
     config
 }
 
 pub fn save(config: &Config) {
-    let dir = config_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
+    let path = settings_file();
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
     }
-    if let Ok(text) = toml::to_string_pretty(config) {
-        let _ = std::fs::write(dir.join("config.toml"), text);
+    if let Ok(text) = serde_json::to_string_pretty(config) {
+        let _ = std::fs::write(path, text);
     }
 }
 
