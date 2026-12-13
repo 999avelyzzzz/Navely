@@ -9,7 +9,7 @@ use crate::audio::Audio;
 use crate::config::{self, Config, HistoryEntry};
 use crate::covers::CoverCache;
 use crate::demo;
-use crate::model::{Album, Artist, Playlist, SearchResults, Song};
+use crate::model::{Album, Artist, ArtistInfo, Playlist, SearchResults, Song};
 use crate::subsonic::{Client, Lyrics};
 use crate::theme::{noctalia_path, Noctalia, TextCase, Theme, ThemeKind};
 use crate::widgets::{self, Transport};
@@ -45,6 +45,7 @@ enum Msg {
     PlaylistSongs(String, Vec<Song>),
     Artists(Vec<Artist>),
     ArtistDetail(Box<(Artist, Vec<Album>, Vec<Song>)>),
+    ArtistInfo(Box<ArtistInfo>),
     Songs(Vec<Song>),
     Search(u64, Box<SearchResults>),
     Lyrics(String, Option<Lyrics>),
@@ -82,6 +83,8 @@ pub struct App {
     pub playlist_detail: Option<(String, Vec<Song>)>,
     pub loading_playlist: bool,
     pub artist_detail: Option<(Artist, Vec<Album>, Vec<Song>)>,
+    pub artist_info: Option<ArtistInfo>,
+    pub show_bio: bool,
     pub loading_artist: bool,
     pub random_songs: Vec<Song>,
 
@@ -159,6 +162,8 @@ impl App {
             playlist_detail: None,
             loading_playlist: false,
             artist_detail: None,
+            artist_info: None,
+            show_bio: false,
             loading_artist: false,
             random_songs: Vec::new(),
             search: String::new(),
@@ -365,6 +370,8 @@ impl App {
         self.album_detail = None;
         self.playlist_detail = None;
         self.artist_detail = None;
+        self.artist_info = None;
+        self.show_bio = false;
         self.random_songs.clear();
         self.search_results = None;
         self.home_loaded = false;
@@ -463,6 +470,8 @@ impl App {
         self.loading_artists = false;
         self.album_detail = None;
         self.artist_detail = None;
+        self.artist_info = None;
+        self.show_bio = false;
         self.playlist_detail = None;
         self.search_results = None;
         self.random_songs.clear();
@@ -671,6 +680,8 @@ impl App {
 
     pub fn load_artist(&mut self, id: &str) {
         self.artist_detail = None;
+        self.artist_info = None;
+        self.show_bio = false;
         self.loading_artist = true;
         if self.is_demo() {
             self.artist_detail = demo::artist(id);
@@ -680,6 +691,15 @@ impl App {
         let Some(client) = self.client.clone() else { return };
         let tx = self.tx.clone();
         let id = id.to_string();
+        let info_client = client.clone();
+        let info_tx = self.tx.clone();
+        let info_id = id.to_string();
+        std::thread::spawn(move || match info_client.artist_info(&info_id) {
+            Ok(info) => {
+                let _ = info_tx.send(Msg::ArtistInfo(Box::new(info)));
+            }
+            Err(_) => {}
+        });
         std::thread::spawn(move || match client.artist(&id) {
             Ok(detail) => {
                 let _ = tx.send(Msg::ArtistDetail(Box::new(detail)));
@@ -831,6 +851,10 @@ impl App {
                     self.prefetch_covers(list.iter().map(|a| a.cover_id.clone()), 320);
                     self.loading_artists = false;
                     self.artists = Some(list);
+                }
+                Msg::ArtistInfo(info) => {
+                    self.prefetch_covers(info.similar.iter().map(|a| a.cover_id.clone()), 320);
+                    self.artist_info = Some(*info);
                 }
                 Msg::ArtistDetail(detail) => {
                     self.prefetch_covers(std::iter::once(detail.0.cover_id.clone()), 640);

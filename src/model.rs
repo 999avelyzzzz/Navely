@@ -108,6 +108,26 @@ impl Artist {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ArtistInfo {
+    pub biography: String,
+    pub similar: Vec<Artist>,
+}
+
+impl ArtistInfo {
+    pub fn from_json(value: &Value) -> ArtistInfo {
+        let similar = value
+            .get("similarArtist")
+            .and_then(|v| v.as_array())
+            .map(|items| items.iter().map(Artist::from_json).collect())
+            .unwrap_or_default();
+        ArtistInfo {
+            biography: text(value, "biography"),
+            similar,
+        }
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct Playlist {

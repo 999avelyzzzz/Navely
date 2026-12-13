@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::model::{Album, Artist, Playlist, SearchResults, Song};
+use crate::model::{Album, Artist, ArtistInfo, Playlist, SearchResults, Song};
 
 /// One agent for every request, so connections are kept open and reused.
 pub fn agent() -> &'static ureq::Agent {
@@ -200,6 +200,13 @@ impl Client {
             self.top_songs(&artist.name, 10).unwrap_or_default()
         };
         Ok((artist, albums, songs))
+    }
+
+    /// Biography and similar artists, when the server has them.
+    pub fn artist_info(&self, id: &str) -> Result<ArtistInfo, String> {
+        let node = self.get("getArtistInfo2", &[("id", id.to_string())])?;
+        let info = node.get("artistInfo2").cloned().unwrap_or(Value::Null);
+        Ok(ArtistInfo::from_json(&info))
     }
 
     pub fn top_songs(&self, artist: &str, count: u32) -> Result<Vec<Song>, String> {

@@ -12,6 +12,8 @@ enum Click {
     Album(String),
     Artist(String),
     Playlist(String),
+    /// An artist the library does not hold: search for the name instead.
+    SearchArtist(String),
 }
 
 struct YearStats {
@@ -116,6 +118,12 @@ impl App {
             Click::Album(id) => self.open(View::Album(id)),
             Click::Artist(id) => self.open(View::Artist(id)),
             Click::Playlist(id) => self.open(View::Playlist(id)),
+            Click::SearchArtist(name) => {
+                self.search = name;
+                self.search_tab = 2;
+                self.open(View::Search);
+                self.run_search();
+            }
         }
     }
 
@@ -691,19 +699,152 @@ impl App {
 
     fn view_artist(&mut self, ui: &mut Ui, _id: &str) {
         self.back(ui, View::Artists);
-        let Some((artist, albums, songs)) = self.artist_detail.take() else {
+        let Some((artist, mut albums, songs)) = self.artist_detail.take() else {
             self.loading_or_empty(ui, self.loading_artist, "artist not found");
             return;
         };
-        let cover = albums.first().map(|a| a.cover_id.clone()).unwrap_or_else(|| artist.cover_id.clone());
-        self.detail_header(
-            ui,
-            &artist.name,
-            &format!("{} albums · {} tracks", albums.len(), songs.len()),
-            &cover,
-            &artist.id,
-            &songs,
+        let theme = self.theme.clone();
+        let ctx = ui.ctx().clone();
+        albums.sort_by(|a, b| b.year.cmp(&a.year).then_with(|| a.name.cmp(&b.name)));
+
+        let cover = albums
+            .iter()
+            .map(|a| a.cover_id.clone())
+            .find(|id| !id.is_empty())
+            .unwrap_or_else(|| artist.cover_id.clone());
+
+        let tracks: u64 = albums.iter().map(|a| a.song_count as u64).sum();
+        let shown_tracks = if tracks == 0 { songs.len() as u64 } else { tracks };
+        let seconds: u64 = albums.iter().map(|a| a.duration as u64).sum();
+        let mut low = u32::MAX;
+        let mut high = 0;
+        for year in albums.iter().map(|a| a.year).filter(|y| *y > 0) {
+            low = low.min(year);
+            high = high.max(year);
+        }
+        let span = match (low == u32::MAX, low == high) {
+            (true, _) => String::new(),
+            (false, true) => format!("{low}"),
+            (false, false) => format!("{low}–{high}"),
+        };
+        let mut genres: Vec<(String, usize)> = Vec::new();
+        for album in &albums {
+            if album.genre.is_empty() {
+                continue;
+            }
+            match genres
+                .iter_mut()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&album.genre))
+            {
+                Some((_, count)) => *count += 1,
+                None => genres.push((album.genre.clone(), 1)),
+            }
+        }
+        genres.sort_by(|a, b| b.1.cmp(&a.1));
+        let genre = genres.first().map(|(name, _)| name.clone()).unwrap_or_default();
+
+        let mut facts = format!(
+            "{} albums · {} tracks",
+            albums.len(),
+            shown_tracks
         );
+        if seconds > 0 {
+            facts.push_str(&format!(" · {}", long_dur(seconds)));
+        } else if !songs.is_empty() {
+            facts.push_str(&format!(
+                " · {}",
+                long_dur(songs.iter().map(|s| s.duration as u64).sum())
+            ));
+        }
+
+        // Hero: big art, the name, a facts line and the play buttons.
+        let mut frame = egui::Frame::none()
+            .fill(theme.panel)
+            .inner_margin(egui::Margin::symmetric(20.0, 18.0))
+            .rounding(egui::Rounding::same((theme.radius + 4.0).clamp(10.0, 22.0)));
+        if let Some(stroke) = theme.outline() {
+            frame = frame.stroke(stroke);
+        }
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let size = if theme.compact { 116.0 } else { 168.0 };
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+                let texture = self.cover(&ctx, &cover, 640);
+                widgets::cover_image(
+                    ui.painter(),
+                    rect,
+                    &theme,
+                    texture.as_ref(),
+                    &artist.id,
+                    &artist.name,
+                );
+                ui.add_space(20.0);
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(theme.name("artist"))
+                                .font(theme.f(10.5))
+                                .color(theme.accent),
+                        );
+                        if !span.is_empty() {
+                            ui.label(
+                                RichText::new(format!("· {span}"))
+                                    .font(theme.f(10.5))
+                                    .color(theme.dim),
+                            );
+                        }
+                        if !genre.is_empty() {
+                            ui.label(
+                                RichText::new(format!("· {}", theme.name(&genre)))
+                                    .font(theme.f(10.5))
+                                    .color(theme.dim),
+                            );
+                        }
+                    });
+                    ui.add_space(2.0);
+                    let title = if theme.is_tui() {
+                        format!("> {}", artist.name)
+                    } else {
+                        artist.name.clone()
+                    };
+                    let size = if theme.compact { 26.0 } else { 34.0 };
+                    ui.label(RichText::new(title).font(theme.f(size)).color(theme.text));
+                    ui.label(
+                        RichText::new(theme.name(&facts))
+                            .font(theme.f(11.5))
+                            .color(theme.dim),
+                    );
+                    ui.add_space(14.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if widgets::accent_button(ui, &theme, "PLAY TOP TRACKS").clicked()
+                            && !songs.is_empty()
+                        {
+                            self.play_queue(songs.to_vec(), 0);
+                        }
+                        if widgets::ghost_button(ui, &theme, "shuffle").clicked()
+                            && !songs.is_empty()
+                        {
+                            let mut list = songs.to_vec();
+                            let step = (config::now_ts() as usize) % list.len().max(1);
+                            list.rotate_left(step);
+                            self.play_queue(list, 0);
+                        }
+                        if widgets::ghost_button(ui, &theme, "queue top").clicked()
+                            && !songs.is_empty()
+                        {
+                            for song in &songs {
+                                self.queue.push(song.clone());
+                            }
+                            self.set_toast("top tracks added to the queue");
+                        }
+                    });
+                });
+            });
+        });
+        ui.add_space(18.0);
+
         if !songs.is_empty() {
             self.row_header(ui, "top songs", None);
             self.songs_table(ui, &songs, true);
@@ -713,12 +854,83 @@ impl App {
             self.row_header(ui, "albums", None);
             let items: Vec<(Card, Click)> = albums
                 .iter()
-                .map(|a| (Card::album(a), Click::Album(a.id.clone())))
+                .map(|a| {
+                    let count = if a.song_count == 1 {
+                        "1 track".to_string()
+                    } else {
+                        format!("{} tracks", a.song_count)
+                    };
+                    let sub = if a.year > 0 {
+                        format!("{} · {count}", a.year)
+                    } else {
+                        count
+                    };
+                    (
+                        Card::new(a.id.clone(), a.cover_id.clone(), a.name.clone(), sub),
+                        Click::Album(a.id.clone()),
+                    )
+                })
                 .collect();
             if let Some(click) = self.grid(ui, items) {
                 self.apply_click(click);
             }
+            ui.add_space(16.0);
         }
+
+        let info = self.artist_info.clone();
+        if let Some(info) = &info {
+            let text = info.biography.replace('\n', " ");
+            let text = text.trim();
+            if !text.is_empty() {
+                let theme = self.theme.clone();
+                self.row_header(ui, "about", None);
+                let limit = 560usize;
+                let chars: Vec<char> = text.chars().collect();
+                let open = self.show_bio || chars.len() <= limit;
+                let body: String = if open {
+                    text.to_string()
+                } else {
+                    let head: String = chars[..limit].iter().collect();
+                    match head.rfind(' ') {
+                        Some(index) => format!("{}…", &head[..index]),
+                        None => format!("{head}…"),
+                    }
+                };
+                ui.label(RichText::new(body).font(theme.f(12.0)).color(theme.text));
+                if chars.len() > limit {
+                    let label = if self.show_bio { "less" } else { "more" };
+                    ui.add_space(4.0);
+                    if widgets::ghost_button(ui, &theme, label).clicked() {
+                        self.show_bio = !self.show_bio;
+                    }
+                }
+                ui.add_space(16.0);
+            }
+            if !info.similar.is_empty() {
+                self.row_header(ui, "sounds like", None);
+                let known: Vec<String> = self
+                    .artists
+                    .as_ref()
+                    .map(|list| list.iter().map(|a| a.id.clone()).collect())
+                    .unwrap_or_default();
+                let items: Vec<(Card, Click)> = info
+                    .similar
+                    .iter()
+                    .map(|a| {
+                        let click = if known.iter().any(|id| id == &a.id) {
+                            Click::Artist(a.id.clone())
+                        } else {
+                            Click::SearchArtist(a.name.clone())
+                        };
+                        (Card::artist(a), click)
+                    })
+                    .collect();
+                if let Some(click) = self.grid(ui, items) {
+                    self.apply_click(click);
+                }
+            }
+        }
+
         self.artist_detail = Some((artist, albums, songs));
     }
 
