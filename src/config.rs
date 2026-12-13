@@ -65,6 +65,7 @@ pub struct Config {
     pub bitrate: u32,
     pub demo: bool,
     pub cache_limit_mb: u32,
+    pub stats_path: String,
 }
 
 impl Default for Config {
@@ -91,6 +92,7 @@ impl Default for Config {
             bitrate: 320,
             demo: false,
             cache_limit_mb: 256,
+            stats_path: "~/Navely/stats.json".to_string(),
         }
     }
 }
@@ -177,21 +179,57 @@ pub struct HistoryEntry {
     pub duration: u32,
 }
 
-pub fn load_history() -> Vec<HistoryEntry> {
-    let path = config_dir().join("history.json");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// `~/` at the start of a path means the home folder.
+pub fn expand_path(path: &str) -> PathBuf {
+    let path = path.trim();
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    if path == "~" {
+        if let Some(home) = dirs::home_dir() {
+            return home;
+        }
+    }
+    PathBuf::from(path)
 }
 
-pub fn save_history(history: &[HistoryEntry]) {
-    let dir = config_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
+/// File that holds the play history behind the year stats.
+pub fn stats_file(config: &Config) -> PathBuf {
+    if config.stats_path.trim().is_empty() {
+        return config_dir().join("history.json");
+    }
+    expand_path(&config.stats_path)
+}
+
+pub fn load_history(path: &std::path::Path) -> Vec<HistoryEntry> {
+    let read = |file: &std::path::Path| {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+    };
+    if let Some(list) = read(path) {
+        return list;
+    }
+    // Older versions kept the file next to the config.
+    let legacy = config_dir().join("history.json");
+    if path != legacy {
+        if let Some(list) = read(&legacy) {
+            return list;
+        }
+    }
+    Vec::new()
+}
+
+pub fn save_history(path: &std::path::Path, history: &[HistoryEntry]) {
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
     }
     if let Ok(text) = serde_json::to_string(history) {
-        let _ = std::fs::write(dir.join("history.json"), text);
+        let _ = std::fs::write(path, text);
     }
 }
 

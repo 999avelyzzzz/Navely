@@ -1151,6 +1151,17 @@ impl App {
                     .font(theme.f(11.0))
                     .color(theme.dim),
             );
+            let mut stats_path = self.cfg.stats_path.clone();
+            if widgets::field(ui, theme, "stats file", "~/Navely/stats.json", &mut stats_path, false) {
+                self.cfg.stats_path = stats_path;
+                self.reload_stats();
+            }
+            ui.label(
+                RichText::new(theme.name(&format!("year stats: {}", self.stats_file_label())))
+                    .font(theme.f(10.0))
+                    .color(theme.dim),
+            );
+            ui.add_space(6.0);
             let mut cache_mb = self.cfg.cache_limit_mb as f32;
             if widgets::slider_row(ui, theme, "cache limit", &mut cache_mb, 16.0..=512.0, " MB") {
                 self.cfg.cache_limit_mb = cache_mb as u32;
@@ -1160,7 +1171,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if widgets::ghost_button(ui, theme, "clear history").clicked() {
                     self.history.clear();
-                    config::save_history(&self.history);
+                    config::save_history(&config::stats_file(&self.cfg), &self.history);
                     self.set_toast("history cleared");
                 }
                 if widgets::ghost_button(ui, theme, "drop cover cache").clicked() {

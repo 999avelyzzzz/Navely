@@ -130,7 +130,7 @@ impl App {
         let theme = cfg.theme_style();
         let (tx, rx) = channel();
         let client = App::make_client(&cfg);
-        let history = config::load_history();
+        let history = config::load_history(&config::stats_file(&cfg));
         let cache_limit = cfg.cache_limit_mb;
         let mut app = App {
             saved_cfg: cfg.clone(),
@@ -515,6 +515,20 @@ impl App {
         self.load_active_session();
         self.save_sessions();
         self.set_toast("session deleted");
+    }
+
+    /// Where the year stats live, as text for the settings.
+    pub fn stats_file_label(&self) -> String {
+        config::stats_file(&self.cfg).display().to_string()
+    }
+
+    /// Read the stats file of the new path, or write the current plays there.
+    pub fn reload_stats(&mut self) {
+        let path = config::stats_file(&self.cfg);
+        if path.exists() {
+            self.history = config::load_history(&path);
+        }
+        config::save_history(&path, &self.history);
     }
 
     pub fn drop_cover_cache(&mut self) {
@@ -930,7 +944,7 @@ impl App {
             },
         );
         self.history.truncate(900);
-        config::save_history(&self.history);
+        config::save_history(&config::stats_file(&self.cfg), &self.history);
     }
 
     pub fn toggle(&mut self) {

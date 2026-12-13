@@ -6,3 +6,6 @@ result-*
 .freebuff/
 .cloud-attachments/
 *.log
+
+# play history written by the app
+stats.json
